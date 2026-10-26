@@ -12,7 +12,7 @@ use rustical_dav::{
     xml::{MultistatusElement, PropfindType, multistatus::ResponseElement},
 };
 use rustical_ical::AddressObject;
-use rustical_store::{addressbook_store::AddressbookReadStore, auth::Principal};
+use rustical_store::{access::Resolved, addressbook_store::AddressbookReadStore, auth::Principal};
 use rustical_xml::XmlDeserialize;
 
 #[derive(XmlDeserialize, Clone, Debug, PartialEq, Eq)]
@@ -69,14 +69,14 @@ pub async fn handle_addressbook_multiget<AS: AddressbookReadStore>(
     puri: &impl PrincipalUri,
     user: &Principal,
     principal: &str,
-    addressbook_id: &str,
+    resolved: &Resolved,
     addr_store: &AS,
 ) -> Result<MultistatusElement<AddressObjectPropWrapper, String>, Error> {
     let (objects, not_found) = get_objects_addressbook_multiget(
         addr_multiget,
         collection_uri,
-        principal,
-        addressbook_id,
+        resolved.owner(),
+        resolved.id(),
         addr_store,
     )
     .await?;
@@ -93,6 +93,7 @@ pub async fn handle_addressbook_multiget<AS: AddressbookReadStore>(
                 object,
                 object_id,
                 principal: principal.to_owned(),
+                resolved: resolved.clone(),
             }
             .propfind(&path, prop, None, puri, user)?,
         );
@@ -126,7 +127,11 @@ mod tests {
     use http::Uri;
     use rustical_dav::resource::PrincipalUri;
     use rustical_ical::AddressObject;
-    use rustical_store::{addressbook_store::AddressbookReadStore, auth::Principal};
+    use rustical_store::{
+        access::{Resolved, ResolvedKind},
+        addressbook_store::AddressbookReadStore,
+        auth::Principal,
+    };
     use rustical_xml::XmlDocument;
 
     struct MockAddrStore {
@@ -338,7 +343,7 @@ END:VCARD"
                 memberships: vec![],
             },
             "user",
-            "contacts",
+            &Resolved::for_tests("user".to_owned(), "contacts".to_owned(), ResolvedKind::Own),
             &store,
         )
         .await
