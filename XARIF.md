@@ -13,7 +13,7 @@ it again.
 |---|---|
 | [git.xarif.de/docker/rustical](https://git.xarif.de/docker/rustical) | working repository |
 | [github.com/xarif-de/rustical](https://github.com/xarif-de/rustical) | published copy (source of every fork release) |
-| `registry.gitlab.com/xarif/docker/rustical:<tag>` | container image (linux/amd64, linux/arm64) |
+| `registry.gitlab.com/xarif/images/rustical:<tag>` | container image (linux/amd64, linux/arm64) |
 
 ## Branches and tags
 
