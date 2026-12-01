@@ -23,5 +23,8 @@ fork:
     steps:
       - cargo fmt --all -- --check
       - cargo clippy -- -D warnings
-      - cargo test --all-features --workspace
+      # nextest (pinned by base/dagger-modules, docs/rust-functions.md "Tests with nextest"): a test
+      # that passes on its retry is reported FLAKY instead of failing the run; nextest runs no doctests
+      - cargo nextest run --all-features --workspace --retries 1 --no-fail-fast
+      - cargo test --doc --all-features --workspace
       - cargo vet --locked
