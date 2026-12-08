@@ -3,8 +3,7 @@ use crate::BEGIN_IMMEDIATE;
 use crate::share_store::calendar_name_shared;
 use async_trait::async_trait;
 use caldata::parser::ParserError;
-use caldata::types::CalDateTime;
-use chrono::TimeDelta;
+use chrono::{DateTime, TimeDelta};
 use regex::Regex;
 use rustical_ical::{CalendarObject, CalendarObjectType};
 use rustical_store::calendar_store::{CalendarQuery, CalendarReadStore, CalendarWriteStore};
@@ -116,7 +115,7 @@ pub struct ObjectColumns<'a> {
     pub uid: &'a str,
     pub ics: &'a str,
     pub first_occurence: Option<chrono::NaiveDate>,
-    pub last_occurence: Option<chrono::NaiveDate>,
+    pub last_occurence: Option<chrono::DateTime<caldata::types::Tz>>,
     pub etag: String,
     pub object_type: u8,
 }
@@ -131,13 +130,8 @@ impl<'a> ObjectColumns<'a> {
                 .get_inner()
                 .get_first_occurence()
                 .as_ref()
-                .map(CalDateTime::date_floor),
-            last_occurence: object
-                .get_inner()
-                .get_inner()
-                .get_last_occurence()
-                .as_ref()
-                .map(CalDateTime::date_ceil),
+                .map(DateTime::date_naive),
+            last_occurence: object.get_inner().get_inner().get_last_occurence(),
             etag: object.get_etag(),
             object_type: object.get_object_type() as u8,
         }
