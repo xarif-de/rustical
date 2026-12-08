@@ -25,6 +25,7 @@ fork:
       - cargo clippy -- -D warnings
       # nextest (pinned by base/dagger-modules, docs/rust-functions.md "Tests with nextest"): a test
       # that passes on its retry is reported FLAKY instead of failing the run; nextest runs no doctests
-      - cargo nextest run --all-features --workspace --retries 1 --no-fail-fast
+      # .xarif/nextest.toml: upstream's http_integration tests one at a time (port race, see there)
+      - cargo nextest run --all-features --workspace --retries 1 --no-fail-fast --config-file .xarif/nextest.toml
       - cargo test --doc --all-features --workspace
       - cargo vet --locked
