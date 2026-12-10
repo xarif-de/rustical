@@ -1,7 +1,7 @@
 //! The one place that decides what objects of a [`Resolved`] collection look like.
 //!
 //! It also decides how they are written. For [`ResolvedKind::Own`] everything passes through
-//! to the stores unchanged;
+//! to the stores unchanged (conditions checked in the transaction of the write);
 //! for [`ResolvedKind::Copy`] reads return only the sharee's views (hidden objects left out) and
 //! writes go through the conditional primitives of [`ShareStore`].
 #![allow(clippy::missing_errors_doc)]
@@ -101,9 +101,10 @@ pub async fn query(
 
 /// Writes an object.
 ///
-/// In an own calendar exactly as [`CalendarStore::put_object`] (the caller checks
-/// preconditions as before); through a share with [`ShareStore::put_copy_object`]. Returns the
-/// `ETag` of what the writer sees now, if that is what was sent.
+/// In an own calendar as [`CalendarStore::put_object`], with the conditions checked in its
+/// transaction ([`CalendarStore::put_object_checked`]); through a share with
+/// [`ShareStore::put_copy_object`]. Returns the `ETag` of what the writer sees now, if that is
+/// what was sent.
 pub async fn put_object(
     store: &dyn CalendarStore,
     shares: &dyn ShareStore,
@@ -117,15 +118,28 @@ pub async fn put_object(
     match resolved.kind() {
         ResolvedKind::Own => {
             let etag = object.get_etag();
-            store
-                .put_object(
-                    resolved.owner(),
-                    resolved.id(),
-                    object_id,
-                    object,
-                    overwrite,
-                )
-                .await?;
+            if preconditions.is_empty() {
+                store
+                    .put_object(
+                        resolved.owner(),
+                        resolved.id(),
+                        object_id,
+                        object,
+                        overwrite,
+                    )
+                    .await?;
+            } else {
+                store
+                    .put_object_checked(
+                        resolved.owner(),
+                        resolved.id(),
+                        object_id,
+                        object,
+                        overwrite,
+                        preconditions,
+                    )
+                    .await?;
+            }
             Ok(Some(etag))
         }
         ResolvedKind::Copy { .. } => {
@@ -176,7 +190,8 @@ pub async fn put_objects(
     }
 }
 
-/// Deletes an object; through a share always into the owner's trash bin
+/// Deletes an object (the conditions checked in the transaction of the deletion); through a
+/// share always into the owner's trash bin
 pub async fn delete_object(
     store: &dyn CalendarStore,
     shares: &dyn ShareStore,
@@ -187,9 +202,20 @@ pub async fn delete_object(
 ) -> Result<(), Error> {
     resolved.check(Need::Write)?;
     match resolved.kind() {
-        ResolvedKind::Own => {
+        ResolvedKind::Own if preconditions.is_empty() => {
             store
                 .delete_object(resolved.owner(), resolved.id(), object_id, use_trashbin)
+                .await
+        }
+        ResolvedKind::Own => {
+            store
+                .delete_object_checked(
+                    resolved.owner(),
+                    resolved.id(),
+                    object_id,
+                    use_trashbin,
+                    preconditions,
+                )
                 .await
         }
         ResolvedKind::Copy { .. } => {
@@ -256,15 +282,28 @@ pub async fn put_address_object(
     match resolved.kind() {
         ResolvedKind::Own => {
             let etag = object.get_etag();
-            store
-                .put_object(
-                    resolved.owner(),
-                    resolved.id(),
-                    object_id,
-                    object,
-                    overwrite,
-                )
-                .await?;
+            if preconditions.is_empty() {
+                store
+                    .put_object(
+                        resolved.owner(),
+                        resolved.id(),
+                        object_id,
+                        object,
+                        overwrite,
+                    )
+                    .await?;
+            } else {
+                store
+                    .put_object_checked(
+                        resolved.owner(),
+                        resolved.id(),
+                        object_id,
+                        object,
+                        overwrite,
+                        preconditions,
+                    )
+                    .await?;
+            }
             Ok(Some(etag))
         }
         ResolvedKind::Copy { .. } => {
@@ -282,7 +321,8 @@ pub async fn put_address_object(
     }
 }
 
-/// Deletes a contact; through a share always into the owner's trash bin
+/// Deletes a contact (the conditions checked in the transaction of the deletion); through a
+/// share always into the owner's trash bin
 pub async fn delete_address_object(
     store: &dyn AddressbookStore,
     shares: &dyn ShareStore,
@@ -293,9 +333,20 @@ pub async fn delete_address_object(
 ) -> Result<(), Error> {
     resolved.check(Need::Write)?;
     match resolved.kind() {
-        ResolvedKind::Own => {
+        ResolvedKind::Own if preconditions.is_empty() => {
             store
                 .delete_object(resolved.owner(), resolved.id(), object_id, use_trashbin)
+                .await
+        }
+        ResolvedKind::Own => {
+            store
+                .delete_object_checked(
+                    resolved.owner(),
+                    resolved.id(),
+                    object_id,
+                    use_trashbin,
+                    preconditions,
+                )
                 .await
         }
         ResolvedKind::Copy { .. } => {

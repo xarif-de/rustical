@@ -1266,3 +1266,276 @@ async fn test_visibility_change_while_unshared_reaches_the_old_token() {
     assert!(changed.is_empty());
     assert_eq!(removed, ["p"]);
 }
+
+/// In an own collection the store checks the conditions in the transaction of the write, as
+/// it does through a share
+#[rstest]
+#[tokio::test]
+async fn test_own_writes_check_the_conditions() {
+    let context = setup().await;
+    let own = Resolved::for_tests(OWNER.to_owned(), CAL.to_owned(), ResolvedKind::Own);
+    owner_put(&context, "e", object("e", "SUMMARY:Old\r\n")).await;
+    let old = shared::object(&context.cal_store, &own, "e", false)
+        .await
+        .unwrap()
+        .get_etag();
+    let put =
+        |id: &'static str, summary: &'static str, if_match_etag: Option<String>, any: bool| {
+            let context = context.clone();
+            let own = own.clone();
+            async move {
+                let if_match = if_match_etag.as_deref().map(if_match);
+                let if_none_match = any.then(IfNoneMatch::any);
+                shared::put_object(
+                    &context.cal_store,
+                    &context.share_store,
+                    &own,
+                    id,
+                    object(id, &format!("SUMMARY:{summary}\r\n")),
+                    true,
+                    Preconditions {
+                        if_match: if_match.as_ref(),
+                        if_none_match: if_none_match.as_ref(),
+                    },
+                )
+                .await
+            }
+        };
+    put("e", "New", Some(old.clone()), false).await.unwrap();
+    assert!(stored(&context, "e").await.contains("SUMMARY:New"));
+    // A stale ETag, If-None-Match: * on an existing object, If-Match on a missing one
+    assert!(matches!(
+        put("e", "Stale", Some(old.clone()), false).await,
+        Err(Error::PreconditionFailed)
+    ));
+    assert!(matches!(
+        put("e", "Again", None, true).await,
+        Err(Error::PreconditionFailed)
+    ));
+    assert!(matches!(
+        put("missing", "Missing", Some(old.clone()), false).await,
+        Err(Error::PreconditionFailed)
+    ));
+    assert!(stored(&context, "e").await.contains("SUMMARY:New"));
+    assert!(
+        context
+            .cal_store
+            .get_object(OWNER, CAL, "missing", true)
+            .await
+            .unwrap_err()
+            .is_not_found()
+    );
+    put("created", "Created", None, true).await.unwrap();
+    // Without conditions nothing is checked
+    put("e", "Unconditional", None, false).await.unwrap();
+
+    let delete = |etag: String| {
+        let context = context.clone();
+        let own = own.clone();
+        async move {
+            let if_match = if_match(&etag);
+            shared::delete_object(
+                &context.cal_store,
+                &context.share_store,
+                &own,
+                "e",
+                true,
+                Preconditions {
+                    if_match: Some(&if_match),
+                    if_none_match: None,
+                },
+            )
+            .await
+        }
+    };
+    assert!(matches!(delete(old).await, Err(Error::PreconditionFailed)));
+    assert!(
+        stored(&context, "e")
+            .await
+            .contains("SUMMARY:Unconditional")
+    );
+    let current = shared::object(&context.cal_store, &own, "e", false)
+        .await
+        .unwrap()
+        .get_etag();
+    delete(current).await.unwrap();
+    assert!(
+        context
+            .cal_store
+            .get_object(OWNER, CAL, "e", false)
+            .await
+            .unwrap_err()
+            .is_not_found()
+    );
+
+    // A read-only collection stays read-only
+    let birthdays = CalendarWriteStore::put_object_checked(
+        &context.addr_store,
+        OWNER,
+        "_birthdays_book",
+        "e",
+        object("e", ""),
+        true,
+        Preconditions::default(),
+    )
+    .await;
+    assert!(matches!(birthdays, Err(Error::ReadOnly)));
+}
+
+/// [`test_own_writes_check_the_conditions`] for contacts
+#[rstest]
+#[tokio::test]
+async fn test_own_contact_writes_check_the_conditions() {
+    let context = setup().await;
+    let own = Resolved::for_tests(OWNER.to_owned(), "book".to_owned(), ResolvedKind::Own);
+    let card = |name: &str| {
+        AddressObject::from_vcf(format!(
+            "BEGIN:VCARD\r\nVERSION:4.0\r\nUID:c\r\nFN:{name}\r\nEND:VCARD\r\n"
+        ))
+        .unwrap()
+    };
+    AddressbookWriteStore::put_object(&context.addr_store, OWNER, "book", "c", card("Old"), true)
+        .await
+        .unwrap();
+    let old = shared::address_object(&context.addr_store, &own, "c", false)
+        .await
+        .unwrap()
+        .get_etag();
+    let put = |name: &'static str, etag: String| {
+        let context = context.clone();
+        let own = own.clone();
+        async move {
+            let if_match = if_match(&etag);
+            shared::put_address_object(
+                &context.addr_store,
+                &context.share_store,
+                &own,
+                "c",
+                card(name),
+                true,
+                Preconditions {
+                    if_match: Some(&if_match),
+                    if_none_match: None,
+                },
+            )
+            .await
+        }
+    };
+    put("New", old.clone()).await.unwrap();
+    assert!(matches!(
+        put("Stale", old.clone()).await,
+        Err(Error::PreconditionFailed)
+    ));
+    let delete = |etag: String| {
+        let context = context.clone();
+        let own = own.clone();
+        async move {
+            let if_match = if_match(&etag);
+            shared::delete_address_object(
+                &context.addr_store,
+                &context.share_store,
+                &own,
+                "c",
+                true,
+                Preconditions {
+                    if_match: Some(&if_match),
+                    if_none_match: None,
+                },
+            )
+            .await
+        }
+    };
+    assert!(matches!(delete(old).await, Err(Error::PreconditionFailed)));
+    let current = AddressbookReadStore::get_object(&context.addr_store, OWNER, "book", "c", false)
+        .await
+        .unwrap();
+    assert!(current.get_vcf().contains("FN:New"));
+    delete(current.get_etag()).await.unwrap();
+    assert!(
+        AddressbookReadStore::get_object(&context.addr_store, OWNER, "book", "c", false)
+            .await
+            .unwrap_err()
+            .is_not_found()
+    );
+}
+
+/// A conditional delete of an object in the trash bin compares with that object, as the DELETE
+/// route does before it
+#[rstest]
+#[tokio::test]
+async fn test_own_conditional_delete_sees_the_trash_bin() {
+    let context = setup().await;
+    let own = Resolved::for_tests(OWNER.to_owned(), CAL.to_owned(), ResolvedKind::Own);
+    owner_put(&context, "e", object("e", "SUMMARY:Trashed\r\n")).await;
+    let etag = shared::object(&context.cal_store, &own, "e", false)
+        .await
+        .unwrap()
+        .get_etag();
+    context
+        .cal_store
+        .delete_object(OWNER, CAL, "e", true)
+        .await
+        .unwrap();
+    let delete = |etag: &str, use_trashbin: bool| {
+        let context = context.clone();
+        let own = own.clone();
+        let if_match = if_match(etag);
+        async move {
+            shared::delete_object(
+                &context.cal_store,
+                &context.share_store,
+                &own,
+                "e",
+                use_trashbin,
+                Preconditions {
+                    if_match: Some(&if_match),
+                    if_none_match: None,
+                },
+            )
+            .await
+        }
+    };
+    let stale = object("e", "SUMMARY:Other\r\n").get_etag();
+    assert!(matches!(
+        delete(&stale, false).await,
+        Err(Error::PreconditionFailed)
+    ));
+    delete(&etag, true).await.unwrap();
+    delete(&etag, false).await.unwrap();
+    assert!(
+        context
+            .cal_store
+            .get_object(OWNER, CAL, "e", true)
+            .await
+            .unwrap_err()
+            .is_not_found()
+    );
+
+    // Contacts alike
+    let book = Resolved::for_tests(OWNER.to_owned(), "book".to_owned(), ResolvedKind::Own);
+    let card = AddressObject::from_vcf(
+        "BEGIN:VCARD\r\nVERSION:4.0\r\nUID:c\r\nFN:C\r\nEND:VCARD\r\n".to_owned(),
+    )
+    .unwrap();
+    let etag = card.get_etag();
+    AddressbookWriteStore::put_object(&context.addr_store, OWNER, "book", "c", card, true)
+        .await
+        .unwrap();
+    AddressbookWriteStore::delete_object(&context.addr_store, OWNER, "book", "c", true)
+        .await
+        .unwrap();
+    let if_match = if_match(&etag);
+    shared::delete_address_object(
+        &context.addr_store,
+        &context.share_store,
+        &book,
+        "c",
+        false,
+        Preconditions {
+            if_match: Some(&if_match),
+            if_none_match: None,
+        },
+    )
+    .await
+    .unwrap();
+}
