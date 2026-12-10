@@ -300,17 +300,7 @@ impl CalendarReadStore for SqliteAddressbookStore {
             AddressbookReadStore::sync_changes(self, principal, cal_id, synctoken).await?;
 
         let mut out_objects = vec![];
-
-        for (object_id, object) in objects {
-            if let Some(birthday) = object.get_birthday_object()? {
-                out_objects.push((format!("{object_id}-birthday"), birthday));
-            }
-            if let Some(anniversary) = object.get_anniversary_object()? {
-                out_objects.push((format!("{object_id}-anniversary"), anniversary));
-            }
-        }
-
-        let deleted_objects = deleted_objects
+        let mut out_deleted: Vec<String> = deleted_objects
             .into_iter()
             .flat_map(|object_id| {
                 [
@@ -320,7 +310,22 @@ impl CalendarReadStore for SqliteAddressbookStore {
             })
             .collect();
 
-        Ok((out_objects, deleted_objects, new_synctoken))
+        // A changed contact without a birthday (or anniversary) may have had one before: its
+        // event is gone then and must be reported as removed, else a client keeps it
+        for (object_id, object) in objects {
+            match object.get_birthday_object()? {
+                Some(birthday) => out_objects.push((format!("{object_id}-birthday"), birthday)),
+                None => out_deleted.push(format!("{object_id}-birthday")),
+            }
+            match object.get_anniversary_object()? {
+                Some(anniversary) => {
+                    out_objects.push((format!("{object_id}-anniversary"), anniversary));
+                }
+                None => out_deleted.push(format!("{object_id}-anniversary")),
+            }
+        }
+
+        Ok((out_objects, out_deleted, new_synctoken))
     }
 
     #[instrument]
