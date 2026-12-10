@@ -68,6 +68,12 @@ pub async fn handle_sync_collection<C: CalendarStore>(
         });
     }
 
+    // A token beyond the collection's own was not issued for it (a collection deleted and
+    // created again under the same name starts over): the client has to sync from scratch
+    if old_synctoken > new_synctoken {
+        return Err(rustical_dav::Error::InvalidSyncToken.into());
+    }
+
     Ok(MultistatusElement {
         responses,
         sync_token: Some(format_synctoken(new_synctoken)),
