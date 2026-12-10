@@ -82,6 +82,12 @@ pub struct Preconditions<'a> {
 }
 
 impl Preconditions<'_> {
+    /// Whether there is no condition at all
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.if_match.is_none() && self.if_none_match.is_none()
+    }
+
     /// Checks the conditions for the visible object with `etag` (`None`: there is none).
     ///
     /// # Errors
