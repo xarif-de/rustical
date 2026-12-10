@@ -1,5 +1,5 @@
 use crate::{
-    Calendar, CalendarStore, CalendarStorePruneDeleted,
+    Calendar, CalendarStore, CalendarStorePruneDeleted, Preconditions,
     calendar_store::{CalendarQuery, CalendarReadStore, CalendarWriteStore},
 };
 use async_trait::async_trait;
@@ -213,6 +213,40 @@ impl CalendarWriteStore for CombinedCalendarStore {
     ) -> Result<(), crate::Error> {
         self.store_for_id(cal_id)
             .delete_object(principal, cal_id, object_id, use_trashbin)
+            .await
+    }
+
+    async fn put_object_checked(
+        &self,
+        principal: &str,
+        cal_id: &str,
+        object_id: &str,
+        object: CalendarObject,
+        overwrite: bool,
+        preconditions: Preconditions<'_>,
+    ) -> Result<(), crate::Error> {
+        self.store_for_id(cal_id)
+            .put_object_checked(
+                principal,
+                cal_id,
+                object_id,
+                object,
+                overwrite,
+                preconditions,
+            )
+            .await
+    }
+
+    async fn delete_object_checked(
+        &self,
+        principal: &str,
+        cal_id: &str,
+        object_id: &str,
+        use_trashbin: bool,
+        preconditions: Preconditions<'_>,
+    ) -> Result<(), crate::Error> {
+        self.store_for_id(cal_id)
+            .delete_object_checked(principal, cal_id, object_id, use_trashbin, preconditions)
             .await
     }
 }

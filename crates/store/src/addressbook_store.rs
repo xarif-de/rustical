@@ -1,4 +1,4 @@
-use crate::{CollectionMetadata, Error, addressbook::Addressbook};
+use crate::{CollectionMetadata, Error, Preconditions, addressbook::Addressbook};
 use async_trait::async_trait;
 use rustical_ical::AddressObject;
 
@@ -73,6 +73,28 @@ pub trait AddressbookWriteStore: Send + Sync + 'static {
         addressbook_id: &str,
         object_id: &str,
         use_trashbin: bool,
+    ) -> Result<(), Error>;
+
+    /// [`Self::put_object`] that first checks `preconditions` against the live object with this
+    /// id, in the same transaction as the write ([`Error::PreconditionFailed`])
+    async fn put_object_checked(
+        &self,
+        principal: &str,
+        addressbook_id: &str,
+        object_id: &str,
+        object: AddressObject,
+        overwrite: bool,
+        preconditions: Preconditions<'_>,
+    ) -> Result<(), Error>;
+
+    /// [`Self::delete_object`] with the checks of [`Self::put_object_checked`]
+    async fn delete_object_checked(
+        &self,
+        principal: &str,
+        addressbook_id: &str,
+        object_id: &str,
+        use_trashbin: bool,
+        preconditions: Preconditions<'_>,
     ) -> Result<(), Error>;
 
     async fn restore_object(
