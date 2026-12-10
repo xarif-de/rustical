@@ -5,7 +5,7 @@ use hex::ToHex;
 use rustical_ical::{CalendarObject, CalendarObjectType};
 use rustical_store::{
     Addressbook, Calendar, CalendarMetadata, CalendarStorePruneDeleted, CollectionMetadata, Error,
-    PrefixedCalendarStore,
+    Preconditions, PrefixedCalendarStore,
     addressbook_store::AddressbookReadStore,
     calendar_store::{CalendarReadStore, CalendarWriteStore},
 };
@@ -473,6 +473,31 @@ impl CalendarWriteStore for SqliteAddressbookStore {
         _principal: &str,
         _cal_id: &str,
         _object_id: &str,
+    ) -> Result<(), Error> {
+        Err(Error::ReadOnly)
+    }
+
+    #[instrument]
+    async fn put_object_checked(
+        &self,
+        _principal: &str,
+        _cal_id: &str,
+        _object_id: &str,
+        _object: CalendarObject,
+        _overwrite: bool,
+        _preconditions: Preconditions<'_>,
+    ) -> Result<(), Error> {
+        Err(Error::ReadOnly)
+    }
+
+    #[instrument]
+    async fn delete_object_checked(
+        &self,
+        _principal: &str,
+        _cal_id: &str,
+        _object_id: &str,
+        _use_trashbin: bool,
+        _preconditions: Preconditions<'_>,
     ) -> Result<(), Error> {
         Err(Error::ReadOnly)
     }
