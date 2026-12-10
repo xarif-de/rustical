@@ -12,6 +12,10 @@ pub enum Error {
     #[error("Resource already exists and overwrite=false")]
     AlreadyExists,
 
+    /// Another object of the collection (the id given) already has the UID of the written object
+    #[error("UID already used by the object {0}")]
+    UidConflict(String),
+
     #[error("Read-only")]
     ReadOnly,
 
@@ -62,6 +66,7 @@ impl Error {
             | Self::InvalidVisibility => StatusCode::BAD_REQUEST,
             Self::PreconditionFailed => StatusCode::PRECONDITION_FAILED,
             Self::IcalError(_err) => StatusCode::INTERNAL_SERVER_ERROR,
+            Self::UidConflict(_) => Self::AlreadyExists.status_code(),
             _ => StatusCode::INTERNAL_SERVER_ERROR,
         }
     }
