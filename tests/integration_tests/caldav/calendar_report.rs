@@ -301,3 +301,83 @@ async fn test_report_email_principal(
     let body = response.extract_string().await;
     insta::assert_snapshot!(format!("{case}_report_body_email_principal"), body);
 }
+
+/// A sync token of a deleted calendar is not valid for one created again under its name
+#[rstest]
+#[tokio::test]
+async fn test_sync_token_of_a_recreated_calendar(
+    #[from(test_store_context)]
+    #[future]
+    context: TestStoreContext,
+) {
+    use crate::integration_tests::access::{MKCALENDAR, USER, event, send, sync_collection};
+
+    let context = context.await;
+    let app = get_app(context.clone());
+    let url = "/caldav/principal/user/calendar";
+    let put = |name: &'static str| {
+        let app = app.clone();
+        async move {
+            let (status, body) = send(
+                &app,
+                "PUT",
+                &format!("{url}/{name}.ics"),
+                Some(USER),
+                &[("Content-Type", "text/calendar")],
+                &event(name, name),
+            )
+            .await;
+            assert_eq!(status, StatusCode::CREATED, "{body}");
+        }
+    };
+    let sync = |token: String| {
+        let app = app.clone();
+        async move {
+            send(
+                &app,
+                "REPORT",
+                url,
+                Some(USER),
+                &[],
+                &sync_collection(&token),
+            )
+            .await
+        }
+    };
+    let token_of = |body: &str| {
+        let start = body.find("<sync-token>").unwrap() + "<sync-token>".len();
+        body[start..start + body[start..].find('<').unwrap()].to_owned()
+    };
+
+    let (status, _) = send(&app, "MKCALENDAR", url, Some(USER), &[], MKCALENDAR).await;
+    assert_eq!(status, StatusCode::CREATED);
+    for name in ["a", "b", "c"] {
+        put(name).await;
+    }
+    let (status, body) = sync(String::new()).await;
+    assert_eq!(status, StatusCode::MULTI_STATUS);
+    let old_token = token_of(&body);
+
+    let (status, _) = send(
+        &app,
+        "DELETE",
+        url,
+        Some(USER),
+        &[("X-No-Trashbin", "1")],
+        "",
+    )
+    .await;
+    assert!(status.is_success());
+    let (status, _) = send(&app, "MKCALENDAR", url, Some(USER), &[], MKCALENDAR).await;
+    assert_eq!(status, StatusCode::CREATED);
+    put("d").await;
+
+    let (status, body) = sync(old_token).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert!(body.contains("<valid-sync-token/>"), "{body}");
+    // The current token stays valid
+    let (status, body) = sync(String::new()).await;
+    assert_eq!(status, StatusCode::MULTI_STATUS);
+    let (status, body) = sync(token_of(&body)).await;
+    assert_eq!(status, StatusCode::MULTI_STATUS, "{body}");
+}
