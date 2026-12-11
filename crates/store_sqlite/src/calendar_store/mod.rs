@@ -9,11 +9,11 @@ use rustical_ical::{CalendarObject, CalendarObjectType};
 use rustical_store::calendar_store::{CalendarQuery, CalendarReadStore, CalendarWriteStore};
 use rustical_store::synctoken::format_synctoken;
 use rustical_store::{
-    Calendar, CalendarMetadata, CalendarStorePruneDeleted, CollectionMetadata, Error,
+    Calendar, CalendarMetadata, CalendarStorePruneDeleted, CollectionMetadata, Error, Preconditions,
 };
 use rustical_store::{CollectionOperation, CollectionOperationInfo};
 use sqlx::types::chrono::NaiveDateTime;
-use sqlx::{Acquire, Executor, Sqlite, SqlitePool, Transaction};
+use sqlx::{Acquire, Executor, Sqlite, SqliteConnection, SqlitePool, Transaction};
 use tokio::sync::mpsc::Sender;
 use tracing::{error, error_span, instrument, warn};
 
@@ -637,8 +637,8 @@ impl SqliteCalendarStore {
     }
 
     #[instrument]
-    async fn put_object_impl<'e, E: Executor<'e, Database = Sqlite>>(
-        executor: E,
+    async fn put_object_impl(
+        conn: &mut SqliteConnection,
         principal: &str,
         cal_id: &str,
         object_id: &str,
@@ -654,10 +654,10 @@ impl SqliteCalendarStore {
             object_type,
         } = ObjectColumns::of(object);
 
+        Self::claim_uid(&mut *conn, principal, cal_id, object_id, uid).await?;
         (if overwrite {
             // Not REPLACE: with the UNIQUE uid constraint it would silently delete a different object
-            // that holds the same UID (without a changelog entry). Overwrite only the object with this id;
-            // a live object with the same UID under another id is a conflict (AlreadyExists, error.rs).
+            // that holds the same UID (without a changelog entry). Overwrite only the object with this id.
             sqlx::query!(
                 "INSERT INTO calendarobjects (principal, cal_id, id, uid, ics, first_occurence, last_occurence, etag, object_type) VALUES (?, ?, ?, ?, ?, date(?), date(?), ?, ?) ON CONFLICT (principal, cal_id, id) DO UPDATE SET uid = excluded.uid, ics = excluded.ics, first_occurence = excluded.first_occurence, last_occurence = excluded.last_occurence, etag = excluded.etag, object_type = excluded.object_type, deleted_at = NULL, updated_at = datetime()",
                 principal,
@@ -685,10 +685,47 @@ impl SqliteCalendarStore {
                 object_type,
             )
         })
-        .execute(executor)
+        .execute(&mut *conn)
         .await
         .map_err(crate::Error::from)?;
 
+        Ok(())
+    }
+
+    /// Makes `uid` free for the object `object_id`: an object in the trash bin with this UID is
+    /// removed for good (as pruning would; its deletion is in the changelog already), a live one
+    /// is a conflict.
+    async fn claim_uid(
+        conn: &mut SqliteConnection,
+        principal: &str,
+        cal_id: &str,
+        object_id: &str,
+        uid: &str,
+    ) -> Result<(), Error> {
+        sqlx::query!(
+            "DELETE FROM calendarobjects WHERE (principal, cal_id, uid) = (?, ?, ?) AND id != ? AND deleted_at IS NOT NULL",
+            principal,
+            cal_id,
+            uid,
+            object_id
+        )
+        .execute(&mut *conn)
+        .await
+        .map_err(crate::Error::from)?;
+
+        let holder = sqlx::query_scalar!(
+            "SELECT id FROM calendarobjects WHERE (principal, cal_id, uid) = (?, ?, ?) AND id != ?",
+            principal,
+            cal_id,
+            uid,
+            object_id
+        )
+        .fetch_optional(&mut *conn)
+        .await
+        .map_err(crate::Error::from)?;
+        if let Some(holder) = holder {
+            return Err(Error::UidConflict(holder));
+        }
         Ok(())
     }
 
@@ -1020,7 +1057,7 @@ impl CalendarWriteStore for SqliteCalendarStore {
         for object in objects {
             let object_id = object.get_uid();
             Self::put_object_impl(
-                &mut *tx,
+                &mut tx,
                 &calendar.principal,
                 &calendar.id,
                 object_id,
@@ -1086,7 +1123,7 @@ impl CalendarWriteStore for SqliteCalendarStore {
                 )
                 .await?,
             );
-            Self::put_object_impl(&mut *tx, principal, cal_id, &object_id, &object, overwrite)
+            Self::put_object_impl(&mut tx, principal, cal_id, &object_id, &object, overwrite)
                 .await?;
         }
 
@@ -1155,6 +1192,116 @@ impl CalendarWriteStore for SqliteCalendarStore {
             self.get_calendar(principal, cal_id, true).await?.push_topic,
         );
         Ok(())
+    }
+
+    #[instrument(skip(object))]
+    async fn put_object_checked(
+        &self,
+        principal: &str,
+        cal_id: &str,
+        object_id: &str,
+        object: CalendarObject,
+        overwrite: bool,
+        preconditions: Preconditions<'_>,
+    ) -> Result<(), Error> {
+        let mut tx = self
+            .db
+            .begin_with(BEGIN_IMMEDIATE)
+            .await
+            .map_err(crate::Error::from)?;
+
+        let calendar = Self::get_calendar_impl(&mut *tx, principal, cal_id, true).await?;
+        if calendar.subscription_url.is_some() {
+            // We cannot commit an object to a subscription calendar
+            return Err(Error::ReadOnly);
+        }
+        Self::check_preconditions(&mut tx, principal, cal_id, object_id, false, preconditions)
+            .await?;
+
+        let sync_token =
+            Self::log_object_operation(&mut tx, principal, cal_id, object_id, ChangeOperation::Add)
+                .await?;
+        Self::put_object_impl(
+            tx.as_mut(),
+            principal,
+            cal_id,
+            object_id,
+            &object,
+            overwrite,
+        )
+        .await?;
+        tx.commit().await.map_err(crate::Error::from)?;
+
+        self.send_push_notification(
+            CollectionOperationInfo::Content { sync_token },
+            calendar.push_topic,
+        );
+        Ok(())
+    }
+
+    #[instrument]
+    async fn delete_object_checked(
+        &self,
+        principal: &str,
+        cal_id: &str,
+        object_id: &str,
+        use_trashbin: bool,
+        preconditions: Preconditions<'_>,
+    ) -> Result<(), Error> {
+        let mut tx = self
+            .db
+            .begin_with(BEGIN_IMMEDIATE)
+            .await
+            .map_err(crate::Error::from)?;
+
+        Self::check_preconditions(&mut tx, principal, cal_id, object_id, true, preconditions)
+            .await?;
+        Self::delete_object_impl(&mut *tx, principal, cal_id, object_id, use_trashbin).await?;
+
+        let sync_token = Self::log_object_operation(
+            &mut tx,
+            principal,
+            cal_id,
+            object_id,
+            ChangeOperation::Delete,
+        )
+        .await?;
+        tx.commit().await.map_err(crate::Error::from)?;
+
+        self.send_push_notification(
+            CollectionOperationInfo::Content { sync_token },
+            self.get_calendar(principal, cal_id, true).await?.push_topic,
+        );
+        Ok(())
+    }
+}
+
+impl SqliteCalendarStore {
+    /// Checks `preconditions` against the `ETag` of the object `object_id` (`None`: there is none),
+    /// inside the transaction of the write that follows. A deletion sees the trash bin too, as the
+    /// DELETE route does (deleting a trashed object again is no conflict).
+    async fn check_preconditions(
+        tx: &mut Transaction<'_, Sqlite>,
+        principal: &str,
+        cal_id: &str,
+        object_id: &str,
+        show_deleted: bool,
+        preconditions: Preconditions<'_>,
+    ) -> Result<(), Error> {
+        let etag = match Self::get_object_impl(
+            &mut **tx,
+            principal,
+            cal_id,
+            object_id,
+            show_deleted,
+        )
+        .await
+        {
+            Ok(object) => Some(object.get_etag()),
+            Err(Error::NotFound) => None,
+            Err(err) => return Err(err),
+        };
+        preconditions.check(etag.as_deref())
     }
 }
 

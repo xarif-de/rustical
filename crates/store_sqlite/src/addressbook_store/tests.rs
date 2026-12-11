@@ -258,3 +258,92 @@ async fn test_sync_no_changes_token(
             .unwrap(),
     );
 }
+
+#[rstest]
+#[tokio::test]
+async fn test_birthday_sync_reports_removed_birthdays(
+    #[from(test_store_context)]
+    #[future]
+    context: TestStoreContext,
+) {
+    use rustical_store::CalendarReadStore;
+
+    let addr_store = context.await.addr_store;
+    let (principal, addr_id) = ("user", "addr");
+    addr_store
+        .insert_addressbook(Addressbook {
+            id: addr_id.to_owned(),
+            principal: principal.to_owned(),
+            displayname: None,
+            description: None,
+            deleted_at: None,
+            synctoken: 0,
+            push_topic: "alskdj".to_owned(),
+        })
+        .await
+        .unwrap();
+    let cal_id = format!("{}{addr_id}", super::birthday_calendar::BIRTHDAYS_PREFIX);
+    let card = |extra: &str| {
+        AddressObject::from_vcf(format!(
+            "BEGIN:VCARD\r\nVERSION:4.0\r\nUID:anna\r\nFN:Anna\r\n{extra}END:VCARD\r\n"
+        ))
+        .unwrap()
+    };
+    let ids = |objects: Vec<(String, rustical_ical::CalendarObject)>| {
+        objects
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect::<HashSet<_>>()
+    };
+
+    addr_store
+        .put_object(
+            principal,
+            addr_id,
+            "anna",
+            card("BDAY:19900101\r\nANNIVERSARY:20200601\r\n"),
+            true,
+        )
+        .await
+        .unwrap();
+    let (objects, _, token) = CalendarReadStore::sync_changes(&addr_store, principal, &cal_id, 0)
+        .await
+        .unwrap();
+    assert_eq!(
+        ids(objects),
+        HashSet::from(["anna-birthday".to_owned(), "anna-anniversary".to_owned()])
+    );
+
+    // The contact loses its birthday: that event is reported as removed
+    addr_store
+        .put_object(
+            principal,
+            addr_id,
+            "anna",
+            card("ANNIVERSARY:20200601\r\n"),
+            true,
+        )
+        .await
+        .unwrap();
+    let (objects, deleted, token) =
+        CalendarReadStore::sync_changes(&addr_store, principal, &cal_id, token)
+            .await
+            .unwrap();
+    assert_eq!(ids(objects), HashSet::from(["anna-anniversary".to_owned()]));
+    assert_eq!(deleted, vec!["anna-birthday".to_owned()]);
+
+    // The contact is deleted: both of its events are reported as removed
+    addr_store
+        .delete_object(principal, addr_id, "anna", true)
+        .await
+        .unwrap();
+    let (objects, deleted, _) =
+        CalendarReadStore::sync_changes(&addr_store, principal, &cal_id, token)
+            .await
+            .unwrap();
+    assert!(objects.is_empty());
+    assert_eq!(
+        deleted.into_iter().collect::<HashSet<_>>(),
+        HashSet::from(["anna-birthday".to_owned(), "anna-anniversary".to_owned()])
+    );
+}

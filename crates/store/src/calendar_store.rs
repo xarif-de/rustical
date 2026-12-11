@@ -1,4 +1,4 @@
-use crate::{Calendar, CollectionMetadata, error::Error};
+use crate::{Calendar, CollectionMetadata, Preconditions, error::Error};
 use async_trait::async_trait;
 use chrono::NaiveDate;
 use rustical_ical::CalendarObject;
@@ -113,6 +113,26 @@ pub trait CalendarWriteStore: Send + Sync + 'static {
         cal_id: &str,
         object_id: &str,
         use_trashbin: bool,
+    ) -> Result<(), Error>;
+    /// [`Self::put_object`] that first checks `preconditions` against the live object with this
+    /// id, in the same transaction as the write ([`Error::PreconditionFailed`])
+    async fn put_object_checked(
+        &self,
+        principal: &str,
+        cal_id: &str,
+        object_id: &str,
+        object: CalendarObject,
+        overwrite: bool,
+        preconditions: Preconditions<'_>,
+    ) -> Result<(), Error>;
+    /// [`Self::delete_object`] with the checks of [`Self::put_object_checked`]
+    async fn delete_object_checked(
+        &self,
+        principal: &str,
+        cal_id: &str,
+        object_id: &str,
+        use_trashbin: bool,
+        preconditions: Preconditions<'_>,
     ) -> Result<(), Error>;
     async fn restore_object(
         &self,

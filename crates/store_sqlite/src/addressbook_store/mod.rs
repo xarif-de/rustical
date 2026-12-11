@@ -6,7 +6,8 @@ use caldata::parser::ParserError;
 use rustical_ical::AddressObject;
 use rustical_store::{
     Addressbook, AddressbookReadStore, AddressbookWriteStore, CollectionMetadata,
-    CollectionOperation, CollectionOperationInfo, Error, synctoken::format_synctoken,
+    CollectionOperation, CollectionOperationInfo, Error, Preconditions,
+    synctoken::format_synctoken,
 };
 use sqlx::{Acquire, Executor, Sqlite, SqlitePool, Transaction};
 use tokio::sync::mpsc::Sender;
@@ -828,6 +829,110 @@ impl AddressbookWriteStore for SqliteAddressbookStore {
         Ok(())
     }
 
+    #[instrument(skip(object))]
+    async fn put_object_checked(
+        &self,
+        principal: &str,
+        addressbook_id: &str,
+        object_id: &str,
+        object: AddressObject,
+        overwrite: bool,
+        preconditions: Preconditions<'_>,
+    ) -> Result<(), rustical_store::Error> {
+        let mut tx = self
+            .db
+            .begin_with(BEGIN_IMMEDIATE)
+            .await
+            .map_err(crate::Error::from)?;
+
+        Self::check_preconditions(
+            &mut tx,
+            principal,
+            addressbook_id,
+            object_id,
+            false,
+            preconditions,
+        )
+        .await?;
+        Self::put_object_impl(
+            &mut *tx,
+            principal,
+            addressbook_id,
+            object_id,
+            &object,
+            overwrite,
+        )
+        .await?;
+
+        let sync_token = Self::log_object_operation(
+            &mut tx,
+            principal,
+            addressbook_id,
+            object_id,
+            ChangeOperation::Add,
+        )
+        .await
+        .map_err(crate::Error::from)?;
+
+        tx.commit().await.map_err(crate::Error::from)?;
+
+        self.send_push_notification(
+            CollectionOperationInfo::Content { sync_token },
+            self.get_addressbook(principal, addressbook_id, false)
+                .await?
+                .push_topic,
+        );
+        Ok(())
+    }
+
+    #[instrument]
+    async fn delete_object_checked(
+        &self,
+        principal: &str,
+        addressbook_id: &str,
+        object_id: &str,
+        use_trashbin: bool,
+        preconditions: Preconditions<'_>,
+    ) -> Result<(), rustical_store::Error> {
+        let mut tx = self
+            .db
+            .begin_with(BEGIN_IMMEDIATE)
+            .await
+            .map_err(crate::Error::from)?;
+
+        Self::check_preconditions(
+            &mut tx,
+            principal,
+            addressbook_id,
+            object_id,
+            true,
+            preconditions,
+        )
+        .await?;
+        Self::delete_object_impl(&mut *tx, principal, addressbook_id, object_id, use_trashbin)
+            .await?;
+
+        let sync_token = Self::log_object_operation(
+            &mut tx,
+            principal,
+            addressbook_id,
+            object_id,
+            ChangeOperation::Delete,
+        )
+        .await
+        .map_err(crate::Error::from)?;
+
+        tx.commit().await.map_err(crate::Error::from)?;
+
+        self.send_push_notification(
+            CollectionOperationInfo::Content { sync_token },
+            self.get_addressbook(principal, addressbook_id, false)
+                .await?
+                .push_topic,
+        );
+        Ok(())
+    }
+
     #[instrument(skip(objects))]
     async fn import_addressbook(
         &self,
@@ -897,5 +1002,34 @@ impl AddressbookWriteStore for SqliteAddressbookStore {
             );
         }
         Ok(())
+    }
+}
+
+impl SqliteAddressbookStore {
+    /// Checks `preconditions` against the `ETag` of the object `object_id` (`None`: there is none),
+    /// inside the transaction of the write that follows. A deletion sees the trash bin too, as the
+    /// DELETE route does (deleting a trashed object again is no conflict).
+    async fn check_preconditions(
+        tx: &mut Transaction<'_, Sqlite>,
+        principal: &str,
+        addressbook_id: &str,
+        object_id: &str,
+        show_deleted: bool,
+        preconditions: Preconditions<'_>,
+    ) -> Result<(), rustical_store::Error> {
+        let etag = match Self::get_object_impl(
+            &mut **tx,
+            principal,
+            addressbook_id,
+            object_id,
+            show_deleted,
+        )
+        .await
+        {
+            Ok(object) => Some(object.get_etag()),
+            Err(rustical_store::Error::NotFound) => None,
+            Err(err) => return Err(err),
+        };
+        preconditions.check(etag.as_deref())
     }
 }
