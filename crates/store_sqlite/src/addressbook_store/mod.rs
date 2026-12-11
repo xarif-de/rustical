@@ -1005,6 +1005,9 @@ impl AddressbookWriteStore for SqliteAddressbookStore {
     }
 }
 
+use hex::ToHex;
+use sha2::{Digest, Sha256};
+
 impl SqliteAddressbookStore {
     /// Checks `preconditions` against the `ETag` of the object `object_id` (`None`: there is none),
     /// inside the transaction of the write that follows. A deletion sees the trash bin too, as the
@@ -1017,19 +1020,24 @@ impl SqliteAddressbookStore {
         show_deleted: bool,
         preconditions: Preconditions<'_>,
     ) -> Result<(), rustical_store::Error> {
-        let etag = match Self::get_object_impl(
-            &mut **tx,
+        // The stored text, not the parsed object: a row the parser rejects still has the ETag
+        // that readers hand out for it (`AddressObject::get_etag`: SHA-256 of the text)
+        let etag = sqlx::query_as!(
+            AddressObjectRow,
+            "SELECT id, vcf FROM addressobjects WHERE (principal, addressbook_id, id) = (?, ?, ?) AND ((deleted_at IS NULL) OR ?)",
             principal,
             addressbook_id,
             object_id,
-            show_deleted,
+            show_deleted
         )
+        .fetch_optional(&mut **tx)
         .await
-        {
-            Ok(object) => Some(object.get_etag()),
-            Err(rustical_store::Error::NotFound) => None,
-            Err(err) => return Err(err),
-        };
+        .map_err(crate::Error::from)?
+        .map(|row| {
+            let mut hasher = Sha256::new();
+            hasher.update(&row.vcf);
+            format!("\"{}\"", hasher.finalize().as_slice().encode_hex::<String>())
+        });
         preconditions.check(etag.as_deref())
     }
 }

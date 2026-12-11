@@ -1276,6 +1276,9 @@ impl CalendarWriteStore for SqliteCalendarStore {
     }
 }
 
+use hex::ToHex;
+use sha2::{Digest, Sha256};
+
 impl SqliteCalendarStore {
     /// Checks `preconditions` against the `ETag` of the object `object_id` (`None`: there is none),
     /// inside the transaction of the write that follows. A deletion sees the trash bin too, as the
@@ -1288,19 +1291,25 @@ impl SqliteCalendarStore {
         show_deleted: bool,
         preconditions: Preconditions<'_>,
     ) -> Result<(), Error> {
-        let etag = match Self::get_object_impl(
-            &mut **tx,
+        // The stored text, not the parsed object: a row the parser rejects still has the ETag
+        // that readers hand out for it (`CalendarObject::get_etag`: SHA-256 of UID and text)
+        let etag = sqlx::query_as!(
+            CalendarObjectRow,
+            "SELECT id, uid, ics FROM calendarobjects WHERE (principal, cal_id, id) = (?, ?, ?) AND ((deleted_at IS NULL) OR ?)",
             principal,
             cal_id,
             object_id,
-            show_deleted,
+            show_deleted
         )
+        .fetch_optional(&mut **tx)
         .await
-        {
-            Ok(object) => Some(object.get_etag()),
-            Err(Error::NotFound) => None,
-            Err(err) => return Err(err),
-        };
+        .map_err(crate::Error::from)?
+        .map(|row| {
+            let mut hasher = Sha256::new();
+            hasher.update(&row.uid);
+            hasher.update(&row.ics);
+            format!("\"{}\"", hasher.finalize().as_slice().encode_hex::<String>())
+        });
         preconditions.check(etag.as_deref())
     }
 }
