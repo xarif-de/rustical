@@ -1539,3 +1539,168 @@ async fn test_own_conditional_delete_sees_the_trash_bin() {
     .await
     .unwrap();
 }
+
+/// The conditions of an own write compare with the stored text, also for a row the parser rejects:
+/// its ETag is the one readers hand out for that text
+#[rstest]
+#[tokio::test]
+async fn test_own_conditions_on_unparseable_rows() {
+    use hex::ToHex;
+    use sha2::{Digest, Sha256};
+    let sha = |parts: &[&str]| {
+        let mut hasher = Sha256::new();
+        for part in parts {
+            hasher.update(part);
+        }
+        format!(
+            "\"{}\"",
+            hasher.finalize().as_slice().encode_hex::<String>()
+        )
+    };
+    let context = setup().await;
+    let stale = sha(&["stale"]);
+
+    // A contact (vCard 2.1 style, which the parser rejects)
+    let book = Resolved::for_tests(OWNER.to_owned(), "book".to_owned(), ResolvedKind::Own);
+    let card = |name: &str| {
+        AddressObject::from_vcf(format!(
+            "BEGIN:VCARD\r\nVERSION:3.0\r\nUID:c\r\nFN:{name}\r\nEND:VCARD\r\n"
+        ))
+        .unwrap()
+    };
+    let broken =
+        "BEGIN:VCARD\r\nVERSION:2.1\r\nUID:c\r\nFN:C\r\nTEL;CELL;VOICE:0151\r\nEND:VCARD\r\n";
+    let break_card = || async {
+        AddressbookWriteStore::put_object(&context.addr_store, OWNER, "book", "c", card("C"), true)
+            .await
+            .unwrap();
+        sqlx::query("UPDATE addressobjects SET vcf = ? WHERE id = 'c'")
+            .bind(broken)
+            .execute(&context.db)
+            .await
+            .unwrap();
+        assert!(AddressObject::from_vcf(broken.to_owned()).is_err());
+    };
+    let put_card = |etag: String| {
+        let context = context.clone();
+        let book = book.clone();
+        async move {
+            let if_match = if_match(&etag);
+            shared::put_address_object(
+                &context.addr_store,
+                &context.share_store,
+                &book,
+                "c",
+                card("Saved"),
+                true,
+                Preconditions {
+                    if_match: Some(&if_match),
+                    if_none_match: None,
+                },
+            )
+            .await
+        }
+    };
+    let delete_card = |etag: String| {
+        let context = context.clone();
+        let book = book.clone();
+        async move {
+            let if_match = if_match(&etag);
+            shared::delete_address_object(
+                &context.addr_store,
+                &context.share_store,
+                &book,
+                "c",
+                true,
+                Preconditions {
+                    if_match: Some(&if_match),
+                    if_none_match: None,
+                },
+            )
+            .await
+        }
+    };
+    break_card().await;
+    assert!(matches!(
+        put_card(stale.clone()).await,
+        Err(Error::PreconditionFailed)
+    ));
+    put_card(sha(&[broken])).await.unwrap();
+    break_card().await;
+    assert!(matches!(
+        delete_card(stale.clone()).await,
+        Err(Error::PreconditionFailed)
+    ));
+    delete_card(sha(&[broken])).await.unwrap();
+
+    // A calendar object: its ETag covers the UID and the text
+    let cal = Resolved::for_tests(OWNER.to_owned(), CAL.to_owned(), ResolvedKind::Own);
+    let broken = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:e\r\nDTSTART:broken\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    let break_event = || async {
+        owner_put(&context, "e", object("e", "SUMMARY:E\r\n")).await;
+        sqlx::query("UPDATE calendarobjects SET ics = ? WHERE id = 'e'")
+            .bind(broken)
+            .execute(&context.db)
+            .await
+            .unwrap();
+        assert!(CalendarObject::from_ics(broken.to_owned()).is_err());
+    };
+    let put_event = |etag: String| {
+        let context = context.clone();
+        let cal = cal.clone();
+        async move {
+            let if_match = if_match(&etag);
+            shared::put_object(
+                &context.cal_store,
+                &context.share_store,
+                &cal,
+                "e",
+                object("e", "SUMMARY:Saved\r\n"),
+                true,
+                Preconditions {
+                    if_match: Some(&if_match),
+                    if_none_match: None,
+                },
+            )
+            .await
+        }
+    };
+    let delete_event = |etag: String| {
+        let context = context.clone();
+        let cal = cal.clone();
+        async move {
+            let if_match = if_match(&etag);
+            shared::delete_object(
+                &context.cal_store,
+                &context.share_store,
+                &cal,
+                "e",
+                true,
+                Preconditions {
+                    if_match: Some(&if_match),
+                    if_none_match: None,
+                },
+            )
+            .await
+        }
+    };
+    break_event().await;
+    assert!(matches!(
+        put_event(stale.clone()).await,
+        Err(Error::PreconditionFailed)
+    ));
+    put_event(sha(&["e", broken])).await.unwrap();
+    assert!(stored(&context, "e").await.contains("SUMMARY:Saved"));
+    break_event().await;
+    assert!(matches!(
+        delete_event(stale).await,
+        Err(Error::PreconditionFailed)
+    ));
+    delete_event(sha(&["e", broken])).await.unwrap();
+
+    // For a parsed object the same formula gives the parser's ETag
+    let parsed = object("e", "SUMMARY:E\r\n");
+    assert_eq!(parsed.get_etag(), sha(&["e", parsed.get_ics()]));
+    let parsed = card("C");
+    assert_eq!(parsed.get_etag(), sha(&[parsed.get_vcf()]));
+}
