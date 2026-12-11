@@ -1,0 +1,10 @@
+# Upstream's tests/common/mod.rs hands out ports from a PROCESS-local set (BOUND_PORTS), probe
+# bind + release; nextest runs each test in its own process, so concurrent http_integration
+# tests all pick port 15000, the losers never bind and time out after 2 s (upstream CI runs
+# `cargo test`: one process, the set works). Run that binary's tests one at a time.
+[test-groups]
+http-integration = { max-threads = 1 }
+
+[[profile.default.overrides]]
+filter = 'binary_id(rustical::http_integration)'
+test-group = 'http-integration'
