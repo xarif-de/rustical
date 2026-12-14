@@ -1459,6 +1459,62 @@ async fn test_own_contact_writes_check_the_conditions() {
     );
 }
 
+/// The owner still writes into an address book in the trash bin (the routes resolve it with
+/// `show_deleted`): a conditional write or delete is stored and succeeds
+#[rstest]
+#[tokio::test]
+async fn test_own_contact_writes_in_trashed_addressbook() {
+    let context = setup().await;
+    let own = Resolved::for_tests(OWNER.to_owned(), "book".to_owned(), ResolvedKind::Own);
+    AddressbookWriteStore::delete_addressbook(&context.addr_store, OWNER, "book", true)
+        .await
+        .unwrap();
+    let card = AddressObject::from_vcf(
+        "BEGIN:VCARD\r\nVERSION:4.0\r\nUID:c\r\nFN:Card\r\nEND:VCARD\r\n".to_owned(),
+    )
+    .unwrap();
+    let etag = card.get_etag();
+    let any = IfNoneMatch::any();
+    shared::put_address_object(
+        &context.addr_store,
+        &context.share_store,
+        &own,
+        "c",
+        card,
+        false,
+        Preconditions {
+            if_match: None,
+            if_none_match: Some(&any),
+        },
+    )
+    .await
+    .unwrap();
+    AddressbookReadStore::get_object(&context.addr_store, OWNER, "book", "c", false)
+        .await
+        .unwrap();
+
+    let if_match = if_match(&etag);
+    shared::delete_address_object(
+        &context.addr_store,
+        &context.share_store,
+        &own,
+        "c",
+        true,
+        Preconditions {
+            if_match: Some(&if_match),
+            if_none_match: None,
+        },
+    )
+    .await
+    .unwrap();
+    assert!(
+        AddressbookReadStore::get_object(&context.addr_store, OWNER, "book", "c", false)
+            .await
+            .unwrap_err()
+            .is_not_found()
+    );
+}
+
 /// A conditional delete of an object in the trash bin compares with that object, as the DELETE
 /// route does before it
 #[rstest]
