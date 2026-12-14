@@ -8,3 +8,6 @@ own-preconditions base=58820336e32c960d7c9195e751975accaf297bbc pr=local
 ci-package-mirror base=b57b043491dd7dac25077d7861189089605e1159 pr=local
 put-uid-conflict base=58820336e32c960d7c9195e751975accaf297bbc pr=fix/put-trashed-uid
 birthday-sync-deletes base=58820336e32c960d7c9195e751975accaf297bbc pr=local
+sync-changes-snapshot base=58820336e32c960d7c9195e751975accaf297bbc pr=fix/sync-changes-snapshot pr-after=2026-12-21
+addressbook-trash-push base=58820336e32c960d7c9195e751975accaf297bbc pr=fix/addressbook-trash-push pr-after=2026-12-21
+oidc-redirect-path base=58820336e32c960d7c9195e751975accaf297bbc pr=local
