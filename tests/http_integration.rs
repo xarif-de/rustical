@@ -158,6 +158,45 @@ async fn test_initial_setup() {
         }
 
         {
+            // A page asked for without a session sends to the login with its path and query
+            let url = origin.clone() + "/frontend/user/user?view=day";
+            let resp = reqwest::get(&url).await.unwrap();
+            assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+            assert!(resp.text().await.unwrap().contains(
+                "url=/frontend/login?redirect_uri=%2Ffrontend%2Fuser%2Fuser%3Fview%3Dday\""
+            ));
+        }
+
+        // After the login the target stays on this origin, with its query
+        for (redirect_uri, expected) in [
+            ("https://evil.example/x", "/frontend/user"),
+            ("//evil.example/x", "/frontend/user"),
+            ("/.//evil.example/x", "/frontend/user"),
+            ("/a/..//evil.example/x", "/frontend/user"),
+            ("/%2e//evil.example/x", "/frontend/user"),
+            ("/./\\evil.example/x", "/frontend/user"),
+            (
+                "/frontend/user/user?view=day#today",
+                "/frontend/user/user?view=day",
+            ),
+        ] {
+            let url = origin.clone() + "/frontend/login";
+            let mut form = HashMap::new();
+            form.insert("username", "user");
+            form.insert("password", "pass");
+            form.insert("redirect_uri", redirect_uri);
+            let resp = client
+                .request(Method::POST, &url)
+                .form(&form)
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), StatusCode::SEE_OTHER);
+            let location = resp.headers().get("Location").unwrap().to_str().unwrap();
+            assert_eq!(location, expected, "{redirect_uri}");
+        }
+
+        {
             let url = origin.clone() + "/frontend/user";
             let resp = client.request(Method::GET, &url).send().await.unwrap();
             assert_eq!(resp.status(), StatusCode::SEE_OTHER);
