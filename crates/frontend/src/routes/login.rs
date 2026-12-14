@@ -9,12 +9,12 @@ use axum::{
 use axum_extra::TypedHeader;
 use headers::Host;
 use http::StatusCode;
+use rustical_oidc::local_redirect;
 use rustical_store::auth::AuthenticationProvider;
 use serde::Deserialize;
 use std::sync::Arc;
 use tower_sessions::Session;
 use tracing::{instrument, warn};
-use url::Url;
 
 #[derive(Template, WebTemplate)]
 #[template(path = "pages/login.html")]
@@ -103,17 +103,10 @@ pub async fn route_post_login<AP: AuthenticationProvider>(
     if !config.allow_password_login {
         return StatusCode::METHOD_NOT_ALLOWED.into_response();
     }
-    let default_redirect = "/frontend/user".to_string();
     // Ensure that redirect_uri never goes cross-origin
-    let base_url: Url = format!("https://{host}").parse().unwrap();
-    let redirect_uri = if let Some(redirect_uri) = redirect_uri
-        && let Ok(redirect_url) = base_url.join(&redirect_uri)
-        && redirect_url.origin() == base_url.origin()
-    {
-        redirect_url.path().to_owned()
-    } else {
-        default_redirect
-    };
+    let redirect_uri = redirect_uri
+        .and_then(|redirect_uri| local_redirect(&host.to_string(), &redirect_uri))
+        .unwrap_or_else(|| "/frontend/user".to_owned());
 
     if let Ok(Some(user)) = auth_provider.validate_password(&username, &password).await {
         session.insert("user", user.id).await.unwrap();

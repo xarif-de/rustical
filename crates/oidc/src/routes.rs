@@ -1,7 +1,7 @@
-use crate::OidcState;
 pub use crate::config::OidcConfig;
 pub use crate::user_store::UserStore;
 use crate::{GroupAdditionalClaims, OidcServiceConfig};
+use crate::{OidcState, local_redirect};
 use crate::{SESSION_KEY_OIDC_STATE, error::OidcError};
 use axum::{
     Extension, Form,
@@ -17,7 +17,6 @@ use openidconnect::{
     TokenResponse, UserInfoClaims,
     core::{CoreClient, CoreGenderClaim, CoreProviderMetadata, CoreResponseType},
 };
-use reqwest::Url;
 use serde::Deserialize;
 use std::collections::HashSet;
 use tower_sessions::Session;
@@ -243,16 +242,10 @@ pub async fn route_get_oidc_callback<US: UserStore>(
         return Ok(err.into_response());
     }
 
-    let default_redirect = service_config.default_redirect_path.to_owned();
-    let base_url: Url = format!("https://{host}").parse().unwrap();
-    let redirect_uri = if let Some(redirect_uri) = oidc_state.redirect_uri
-        && let Ok(redirect_url) = base_url.join(&redirect_uri)
-        && redirect_url.origin() == base_url.origin()
-    {
-        redirect_url.path().to_owned()
-    } else {
-        default_redirect
-    };
+    let redirect_uri = oidc_state
+        .redirect_uri
+        .and_then(|redirect_uri| local_redirect(&host.to_string(), &redirect_uri))
+        .unwrap_or_else(|| service_config.default_redirect_path.to_owned());
 
     // Complete login flow
     session

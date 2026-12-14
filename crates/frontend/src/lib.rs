@@ -153,9 +153,13 @@ async fn unauthorized_handler(mut request: Request, next: Next) -> Response {
         // This is a dumb hack since parsed Urls cannot be relative
         let mut login_url: Url = "http://github.com/frontend/login".parse().unwrap();
         if meth == Method::GET {
+            // With the query: the page comes back as it was asked for
+            let redirect_uri = uri
+                .path_and_query()
+                .map_or_else(|| uri.path(), |path| path.as_str());
             login_url
                 .query_pairs_mut()
-                .append_pair("redirect_uri", uri.path());
+                .append_pair("redirect_uri", redirect_uri);
         }
         let path = login_url.path();
         let query = login_url
