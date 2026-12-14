@@ -878,7 +878,7 @@ impl AddressbookWriteStore for SqliteAddressbookStore {
 
         self.send_push_notification(
             CollectionOperationInfo::Content { sync_token },
-            self.get_addressbook(principal, addressbook_id, false)
+            self.get_addressbook(principal, addressbook_id, true)
                 .await?
                 .push_topic,
         );
@@ -926,7 +926,7 @@ impl AddressbookWriteStore for SqliteAddressbookStore {
 
         self.send_push_notification(
             CollectionOperationInfo::Content { sync_token },
-            self.get_addressbook(principal, addressbook_id, false)
+            self.get_addressbook(principal, addressbook_id, true)
                 .await?
                 .push_topic,
         );
