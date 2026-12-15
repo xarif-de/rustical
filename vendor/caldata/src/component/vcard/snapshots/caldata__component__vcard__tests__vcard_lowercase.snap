@@ -1,0 +1,47 @@
+---
+source: src/component/vcard/tests.rs
+expression: card
+---
+VcardContact {
+    version: VcardVERSIONProperty(
+        "4.0",
+        ContentLineParams(
+            [],
+        ),
+    ),
+    full_name: [
+        VcardFNProperty(
+            "Alice Foobar",
+            ContentLineParams(
+                [],
+            ),
+        ),
+    ],
+    uid: None,
+    n: Some(
+        VcardNProperty(
+            "Foobar;Alice",
+            ContentLineParams(
+                [],
+            ),
+        ),
+    ),
+    bday: None,
+    anniversary: None,
+    other_properties: [
+        ContentLine {
+            name: "EMAIL",
+            params: ContentLineParams(
+                [
+                    (
+                        "TYPE",
+                        [
+                            "internet",
+                        ],
+                    ),
+                ],
+            ),
+            value: "alice@example.org",
+        },
+    ],
+}
