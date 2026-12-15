@@ -1,7 +1,5 @@
 [workspace]
 members = ["crates/*"]
-# caldata with a line-folding fix, see vendor/caldata (patched below)
-exclude = ["vendor/caldata"]
 
 [workspace.package]
 version = "0.20.1"
@@ -105,7 +103,10 @@ headers = "0.4"
 strum = "0.28"
 strum_macros = "0.28"
 serde_json = { version = "1.0", features = ["raw_value"] }
-caldata = "0.19"
+# caldata with a line-folding fix (vendor/caldata, a workspace member through this path). Not a
+# [patch] of an excluded crate: cargo-chef (Dockerfile) skips non-members and sets every local
+# package version to 0.0.1, which a [patch] of the registry crate then no longer matches
+caldata = { version = "0.19", path = "vendor/caldata" }
 toml = "1.1"
 tower = "0.5"
 tower-http = { version = "0.7", features = [
@@ -199,6 +200,3 @@ headers.workspace = true
 http.workspace = true
 futures-util.workspace = true
 provided-listeners = { version = "=0.3.2", features = ["tokio"] }
-
-[patch.crates-io]
-caldata = { path = "vendor/caldata" }

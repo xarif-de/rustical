@@ -38,13 +38,13 @@ repository = "https://github.com/lennart-k/caldata-rs"
 [features]
 bench = []
 default = []
-rkyv = ["dep:rkyv"]
 test = []
 
 [lib]
 name = "caldata"
 path = "src/lib.rs"
-test = true
+test = false
+doctest = false
 doc = true
 
 [dependencies.chrono]
@@ -81,25 +81,11 @@ features = ["macros"]
 [dependencies.regex]
 version = "1.13"
 
-[dependencies.rkyv]
-version = "0.8"
-optional = true
-
 [dependencies.thiserror]
 version = "2.0"
 
 [dependencies.vtimezones-rs]
 version = "0.3"
-
-[dev-dependencies.insta]
-version = "1.48"
-features = ["filters"]
-
-[dev-dependencies.rstest]
-version = "0.29"
-
-[dev-dependencies.similar-asserts]
-version = "2.0"
 
 [lints.rust.unexpected_cfgs]
 level = "warn"
