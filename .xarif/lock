@@ -10,3 +10,4 @@ topic birthday-sync-deletes c8e11c55fe51e0c2e7df8180329c333d0fa4dd7b
 topic sync-changes-snapshot 010724ce179e4e210049b6e2ffd4a08ea965c61a
 topic addressbook-trash-push 54c9f5169aea29b584ed47dfc145542fd3dc01e8
 topic oidc-redirect-path 5b16ffd04c3a1e9d9f2af6980666b081a826ddc8
+topic caldata-fold-fix 8a312935625f9757a067a5bc0449600b7f97faca
