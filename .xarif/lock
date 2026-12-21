@@ -1,4 +1,4 @@
-target v0.20.2 a5428c1df8d0cb1fcd77efcd9c4109ac49d50ad3
+target v0.20.3 15542f0dadbc0e8fdce38f2ed832ee7f81fab155
 topic oidc-auto-redirect 1b6a199a08aa5becee73267031b18eea77490a91
 topic frontend-source-link 958de27657722aebc140832c4816498dc279dd72
 topic sharing 67e1c86b78dea4fa9d34f211e03ef6a3addbd894
@@ -9,5 +9,5 @@ topic put-uid-conflict e2eb19bdbc4b07c59786a7e6f075d641a885560e
 topic birthday-sync-deletes c8e11c55fe51e0c2e7df8180329c333d0fa4dd7b
 topic sync-changes-snapshot 010724ce179e4e210049b6e2ffd4a08ea965c61a
 topic addressbook-trash-push 54c9f5169aea29b584ed47dfc145542fd3dc01e8
-topic oidc-redirect-path 5b16ffd04c3a1e9d9f2af6980666b081a826ddc8
+topic oidc-redirect-path 353ebbc2b0a16210a2622d4486343b775b2d0f7c
 topic caldata-fold-fix 05d7ae79c879ddccdecdba95b4ae22e439cba3b8
