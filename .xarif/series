@@ -10,5 +10,5 @@ put-uid-conflict base=58820336e32c960d7c9195e751975accaf297bbc pr=fix/put-trashe
 birthday-sync-deletes base=58820336e32c960d7c9195e751975accaf297bbc pr=local
 sync-changes-snapshot base=58820336e32c960d7c9195e751975accaf297bbc pr=fix/sync-changes-snapshot pr-after=2026-12-21
 addressbook-trash-push base=58820336e32c960d7c9195e751975accaf297bbc pr=fix/addressbook-trash-push pr-after=2026-12-21
-oidc-redirect-path base=58820336e32c960d7c9195e751975accaf297bbc pr=local
+oidc-redirect-path base=15542f0dadbc0e8fdce38f2ed832ee7f81fab155 pr=local
 caldata-fold-fix base=a5428c1df8d0cb1fcd77efcd9c4109ac49d50ad3 pr=local
