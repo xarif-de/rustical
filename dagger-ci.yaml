@@ -6,6 +6,7 @@ image:
   platforms: [linux/amd64, linux/arm64]
   publish:
     branches: []                  # only the fork's release tags v*-xarif.N publish
+    public: true                  # ... and also to registry.gitlab.com/xarif/docker/rustical (no login)
 fork:
   upstream: https://github.com/lennart-k/rustical
   quarantine: 24h
