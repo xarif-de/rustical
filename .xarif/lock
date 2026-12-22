@@ -7,7 +7,7 @@ topic own-preconditions 65adf7558d1efb9d5b4f30dea973ad21183a1784
 topic ci-package-mirror d75cb5d4f94712b8677ea58c941b9e0a39fafded
 topic put-uid-conflict e2eb19bdbc4b07c59786a7e6f075d641a885560e
 topic birthday-sync-deletes c8e11c55fe51e0c2e7df8180329c333d0fa4dd7b
-topic sync-changes-snapshot 010724ce179e4e210049b6e2ffd4a08ea965c61a
-topic addressbook-trash-push 54c9f5169aea29b584ed47dfc145542fd3dc01e8
+topic sync-changes-snapshot 04899a5ac76435401de026abcee0524916423287
+topic addressbook-trash-push 8e3a61b7785383b32f49b7452447ec27c095aaa2
 topic oidc-redirect-path 353ebbc2b0a16210a2622d4486343b775b2d0f7c
 topic caldata-fold-fix 05d7ae79c879ddccdecdba95b4ae22e439cba3b8
