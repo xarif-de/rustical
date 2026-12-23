@@ -19,7 +19,8 @@ concurrency:
   cancel-in-progress: false
 jobs:
   sync:
-    runs-on: docker
+    # Short-job lane when CI_SHORT_JOBS lists this job, else docker (base/dagger-modules docs/ci.md).
+    runs-on: "${{ fromJSON(vars.CI_SHORT_JOBS || '{}')[format('{0}|{1}|{2}', github.repository, github.workflow, github.ref_type == 'tag' && 'tag' || github.event_name)] && 'docker-short' || 'docker' }}"
     container:
       image: ghcr.io/catthehacker/ubuntu:act-22.04@sha256:0e32bd8aad68cf9eb9685d7ee2827e593c1e484290d3fa78b4fdf1909083698c
     env:
