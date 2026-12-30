@@ -352,13 +352,10 @@ impl SqliteAddressbookStore {
 
         let mut conn = acquire.acquire().await.map_err(crate::Error::from)?;
 
-        // The token first, the change log after it, each in its own statement (no read
-        // transaction: on a shared-cache database its table locks would deadlock writers).
-        // Every change up to the token is then in the list; a change after it may be too,
-        // and is reported again by the next sync. Read the other way round, a write committed
-        // in between was counted in the token but missing from the list, for good.
-        let addressbook =
-            Self::get_addressbook_impl(&mut *conn, principal, addressbook_id, false).await?;
+        let new_synctoken =
+            Self::get_addressbook_impl(&mut *conn, principal, addressbook_id, false)
+                .await?
+                .synctoken;
 
         let changes = sqlx::query_as!(
             Row,
@@ -397,7 +394,7 @@ impl SqliteAddressbookStore {
             }
         }
 
-        Ok((updated_objects, deleted_objects, addressbook.synctoken))
+        Ok((updated_objects, deleted_objects, new_synctoken))
     }
 
     async fn list_objects_impl<'e, E: Executor<'e, Database = Sqlite>>(

@@ -9,12 +9,12 @@ use axum::{
 use axum_extra::TypedHeader;
 use headers::Host;
 use http::StatusCode;
-use rustical_oidc::local_redirect;
 use rustical_store::auth::AuthenticationProvider;
 use serde::Deserialize;
 use std::sync::Arc;
 use tower_sessions::Session;
 use tracing::{instrument, warn};
+use url::Url;
 
 #[derive(Template, WebTemplate)]
 #[template(path = "pages/login.html")]
@@ -103,10 +103,26 @@ pub async fn route_post_login<AP: AuthenticationProvider>(
     if !config.allow_password_login {
         return StatusCode::METHOD_NOT_ALLOWED.into_response();
     }
+    let default_redirect = "/frontend/user".to_string();
     // Ensure that redirect_uri never goes cross-origin
-    let redirect_uri = redirect_uri
-        .and_then(|redirect_uri| local_redirect(&host.to_string(), &redirect_uri))
-        .unwrap_or_else(|| "/frontend/user".to_owned());
+    // For password login we do some funny logic to make sure we cannot go cross-origin but can
+    // still log in on http://localhost
+    let base_url: Url = format!("https://{host}").parse().unwrap();
+    let redirect_uri = if let Some(redirect_uri) = redirect_uri
+        && let Ok(redirect_url) = base_url.join(&redirect_uri)
+        && redirect_url.origin() == base_url.origin()
+    {
+        let path = &redirect_url[url::Position::BeforePath..];
+        if path.is_empty() || path.starts_with('/') {
+            // Do not truncate the origin since otherwise paths like `/.//evil.com` would redirect us to
+            // a different origin
+            format!("//{host}{path}")
+        } else {
+            default_redirect
+        }
+    } else {
+        default_redirect
+    };
 
     if let Ok(Some(user)) = auth_provider.validate_password(&username, &password).await {
         session.insert("user", user.id).await.unwrap();

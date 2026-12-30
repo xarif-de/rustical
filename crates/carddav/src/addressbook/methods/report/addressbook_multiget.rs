@@ -12,8 +12,7 @@ use rustical_dav::{
     xml::{MultistatusElement, PropfindType, multistatus::ResponseElement},
 };
 use rustical_ical::AddressObject;
-use rustical_store::access::Resolved;
-use rustical_store::{AddressbookStore, addressbook_store::AddressbookReadStore, auth::Principal};
+use rustical_store::{access::Resolved, addressbook_store::AddressbookReadStore, auth::Principal};
 use rustical_xml::XmlDeserialize;
 
 #[derive(XmlDeserialize, Clone, Debug, PartialEq, Eq)]
@@ -63,7 +62,7 @@ pub async fn get_objects_addressbook_multiget<AS: AddressbookReadStore>(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub async fn handle_addressbook_multiget<AS: AddressbookStore>(
+pub async fn handle_addressbook_multiget<AS: AddressbookReadStore>(
     addr_multiget: &AddressbookMultigetRequest,
     prop: &PropfindType<AddressObjectPropWrapperName>,
     collection_uri: &Uri,
@@ -118,16 +117,27 @@ pub async fn handle_addressbook_multiget<AS: AddressbookStore>(
 
 #[cfg(test)]
 mod tests {
-    use crate::addressbook::methods::report::addressbook_multiget::{
-        AddressbookMultigetRequest, get_objects_addressbook_multiget,
+    use crate::addressbook::methods::report::{
+        ReportRequest,
+        addressbook_multiget::{
+            AddressbookMultigetRequest, get_objects_addressbook_multiget,
+            handle_addressbook_multiget,
+        },
     };
     use http::Uri;
+    use rustical_dav::resource::PrincipalUri;
     use rustical_ical::AddressObject;
-    use rustical_store::addressbook_store::AddressbookReadStore;
+    use rustical_store::{
+        access::{Resolved, ResolvedKind},
+        addressbook_store::AddressbookReadStore,
+        auth::Principal,
+    };
+    use rustical_xml::XmlDocument;
 
     struct MockAddrStore {
         principal: &'static str,
         addr_id: &'static str,
+        object: Option<AddressObject>,
     }
 
     #[async_trait::async_trait]
@@ -197,16 +207,20 @@ mod tests {
             if self.principal != principal || self.addr_id != addressbook_id {
                 return Err(rustical_store::Error::NotFound);
             }
-            Ok(AddressObject::from_vcf(
-                r"BEGIN:VCARD
-VERSION:4.0
-N:Mustermann;Erika;;Dr.;
-FN:Dr. Erika Mustermann
-REV:20140301T221110Z
-END:VCARD"
-                    .to_string(),
-            )
-            .unwrap())
+            self.object.clone().ok_or(rustical_store::Error::NotFound)
+        }
+    }
+
+    #[derive(Debug, Clone)]
+    struct MockPrincipalUri;
+
+    impl PrincipalUri for MockPrincipalUri {
+        fn principal_uri(&self, principal: &str) -> Uri {
+            format!("/carddav/principal/{principal}").parse().unwrap()
+        }
+
+        fn principal_collection(&self) -> Uri {
+            todo!()
         }
     }
 
@@ -235,6 +249,18 @@ END:VCARD"
             &MockAddrStore {
                 principal: "user@example.com",
                 addr_id: "contacts",
+                object: Some(
+                    AddressObject::from_vcf(
+                        r"BEGIN:VCARD
+VERSION:4.0
+N:Mustermann;Erika;;Dr.;
+FN:Dr. Erika Mustermann
+REV:20140301T221110Z
+END:VCARD"
+                            .to_string(),
+                    )
+                    .unwrap(),
+                ),
             },
         )
         .await
@@ -258,5 +284,74 @@ END:VCARD"
                 Uri::from_static("/carddav/principal/user%40example.com/contacts"),
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn test_handle_multiget() {
+        let store = MockAddrStore {
+            principal: "user",
+            addr_id: "contacts",
+            object: Some(
+                AddressObject::from_vcf(
+                    r"BEGIN:VCARD
+VERSION:4.0
+N:Mustermann;Erika;;Dr.;
+FN:Dr. Erika Mustermann
+REV:20140301T221110Z
+END:VCARD"
+                        .to_string(),
+                )
+                .unwrap(),
+            ),
+        };
+
+        let report_request = ReportRequest::parse_str(
+            r#"
+            <?xml version="1.0" encoding="utf-8" ?>
+            <C:addressbook-multiget xmlns:D="DAV:"
+                                    xmlns:C="urn:ietf:params:xml:ns:carddav">
+                <D:prop>
+                    <D:getetag/>
+                    <C:address-data>
+                        <C:prop name="VERSION"/>
+                        <C:prop name="UID"/>
+                        <C:prop name="NICKNAME"/>
+                        <C:prop name="EMAIL"/>
+                        <C:prop name="FN"/>
+                    </C:address-data>
+                </D:prop>
+                <D:href>/carddav/principal/user/contacts/newcard.vcf</D:href>
+            </C:addressbook-multiget>
+        "#,
+        )
+        .unwrap();
+
+        let ReportRequest::AddressbookMultiget(multiget) = report_request.clone() else {
+            panic!()
+        };
+
+        let response = handle_addressbook_multiget(
+            &multiget,
+            report_request.props(),
+            &Uri::from_static("/carddav/principal/user/contacts"),
+            &MockPrincipalUri,
+            &Principal {
+                id: "user".to_string(),
+                displayname: None,
+                principal_type: rustical_store::auth::PrincipalType::Individual,
+                password: None,
+                memberships: vec![],
+            },
+            "user",
+            &Resolved::for_tests("user".to_owned(), "contacts".to_owned(), ResolvedKind::Own),
+            &store,
+        )
+        .await
+        .unwrap();
+
+        for response in response.member_responses {
+            let status = response.status.unwrap();
+            assert!(status.is_success());
+        }
     }
 }

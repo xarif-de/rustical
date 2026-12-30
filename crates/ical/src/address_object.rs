@@ -8,7 +8,7 @@ use caldata::{
         Calscale, IcalCALSCALEProperty, IcalDTENDProperty, IcalDTSTAMPProperty,
         IcalDTSTARTProperty, IcalPRODIDProperty, IcalRRULEProperty, IcalSUMMARYProperty,
         IcalUIDProperty, IcalVERSIONProperty, IcalVersion, VcardANNIVERSARYProperty,
-        VcardBDAYProperty, VcardFNProperty,
+        VcardBDAYProperty, VcardFNProperty, VcardVersion,
     },
     types::{CalDate, CalDateOrDateTime, PartialDate},
 };
@@ -16,7 +16,7 @@ use chrono::{NaiveDate, Utc};
 use hex::ToHex;
 use sha2::{Digest, Sha256};
 use std::str::FromStr;
-use std::{collections::BTreeMap, sync::OnceLock};
+use std::sync::OnceLock;
 
 #[derive(Debug, Clone)]
 pub struct AddressObject {
@@ -54,6 +54,27 @@ impl AddressObject {
     }
 
     #[must_use]
+    pub fn serialise(&self, content_type: &str, version: &str) -> String {
+        let version = match (content_type, version) {
+            ("text/vcard", "3.0") => VcardVersion::Version3_0,
+            ("text/vcard", "4.0") => VcardVersion::Version4_0,
+            // While we sort this out use the existing data as fallback
+            _ => return self.get_vcf().to_owned(),
+        };
+        // Already the wanted version: exactly what is stored, as a GET returns it. Generating it
+        // anew is not lossless: a birthday without a year (Apple writes the year 1604 and
+        // X-APPLE-OMIT-YEAR) would become `--0203`, which vCard 3.0 does not know.
+        if self.inner.version.0 == version {
+            return self.get_vcf().to_owned();
+        }
+        // For now just fallback to existing data when things go wrong
+        self.inner.clone().to_version(&version).map_or_else(
+            |_| self.get_vcf().to_owned(),
+            |vcard| vcard.generate_string(),
+        )
+    }
+
+    #[must_use]
     pub fn get_vcf(&self) -> &str {
         self.vcf.get_or_init(|| self.inner.generate_string())
     }
@@ -68,7 +89,10 @@ impl AddressObject {
             return Ok(None);
         };
         let uid = format!("{uid}{suffix}");
-        let year = date.get_year();
+        let year = date
+            .get_year()
+            // Apple use year 1604 as a placeholder for an empty year
+            .filter(|&year| year != 1604);
         let year_suffix = year.map_or_default(|year| format!(" {year}"));
         let Some(month) = date.get_month() else {
             return Ok(None);
@@ -76,7 +100,8 @@ impl AddressObject {
         let Some(day) = date.get_day() else {
             return Ok(None);
         };
-        let Some(dtstart) = NaiveDate::from_ymd_opt(year.unwrap_or(1900), month, day) else {
+        // 1904 is chosen because we need a leap year
+        let Some(dtstart) = NaiveDate::from_ymd_opt(year.unwrap_or(1904), month, day) else {
             return Ok(None);
         };
         let Some(end_date) = dtstart.succ_opt() else {
@@ -91,9 +116,16 @@ impl AddressObject {
         let event = IcalEventBuilder {
             content_lines: vec![
                 IcalDTSTAMPProperty(Utc::now().into(), vec![].into()).into(),
-                IcalDTSTARTProperty(CalDateOrDateTime::Date(CalDate(dtstart)), vec![].into())
-                    .into(),
-                IcalDTENDProperty(CalDateOrDateTime::Date(CalDate(end_date)), vec![].into()).into(),
+                IcalDTSTARTProperty(
+                    CalDateOrDateTime::Date(CalDate(dtstart)),
+                    vec![("VALUE".to_owned(), vec!["DATE".to_owned()])].into(),
+                )
+                .into(),
+                IcalDTENDProperty(
+                    CalDateOrDateTime::Date(CalDate(end_date)),
+                    vec![("VALUE".to_owned(), vec!["DATE".to_owned()])].into(),
+                )
+                .into(),
                 IcalUIDProperty(uid, vec![].into()).into(),
                 IcalRRULEProperty(
                     caldata::rrule::RRule::from_str("FREQ=YEARLY").unwrap(),
@@ -140,7 +172,7 @@ impl AddressObject {
                     .into(),
                 ],
                 inner: Some(caldata::CalendarInnerDataBuilder::Event(vec![event])),
-                vtimezones: BTreeMap::default(),
+                vtimezones: Vec::new(),
             }
             .build(&ParserOptions::default(), None)?
             .into(),
@@ -188,5 +220,60 @@ END:VCARD"
                 .to_string(),
         )
         .unwrap()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::AddressObject;
+
+    #[test]
+    pub fn test_birthday_anniversary() {
+        let vcard = AddressObject::from_vcf(
+            r"BEGIN:VCARD
+VERSION:4.0
+FN:John Doe
+N:Doe;John;;;,
+BDAY:--0203
+ANNIVERSARY:--0303
+GENDER:M
+UID:amazing-uid
+END:VCARD"
+                .to_string(),
+        )
+        .unwrap();
+
+        let _anniversary = vcard.get_anniversary_object().unwrap().unwrap();
+        let _bday = vcard.get_birthday_object().unwrap().unwrap();
+    }
+
+    /// A birthday without a year as Apple writes it in vCard 3.0
+    const APPLE: &str = "BEGIN:VCARD\r\nVERSION:3.0\r\nUID:a\r\nFN:Jane Doe\r\nN:Doe;Jane;;;\r\nBDAY;X-APPLE-OMIT-YEAR=1604:1604-02-03\r\nEND:VCARD\r\n";
+
+    #[test]
+    fn test_serialise_stored_version_unchanged() {
+        let vcard = AddressObject::from_vcf(APPLE.to_owned()).unwrap();
+        assert_eq!(vcard.serialise("text/vcard", "3.0"), APPLE);
+        // Not a normal form either: order, line ends and folding stay
+        let v4 = "BEGIN:VCARD\nVERSION:4.0\nBDAY:--0203\nFN:Jane Doe\nUID:a\nEND:VCARD\n";
+        let vcard = AddressObject::from_vcf(v4.to_owned()).unwrap();
+        assert_eq!(vcard.serialise("text/vcard", "4.0"), v4);
+    }
+
+    #[test]
+    fn test_serialise_other_version_converted() {
+        let v4 = AddressObject::from_vcf(APPLE.to_owned())
+            .unwrap()
+            .serialise("text/vcard", "4.0");
+        assert!(v4.contains("VERSION:4.0\r\n"), "{v4}");
+        assert!(v4.contains("BDAY:--0203\r\n"), "{v4}");
+        let v3 = AddressObject::from_vcf(v4)
+            .unwrap()
+            .serialise("text/vcard", "3.0");
+        assert!(v3.contains("VERSION:3.0\r\n"), "{v3}");
+        assert!(
+            v3.contains("BDAY;X-APPLE-OMIT-YEAR=1604:1604-02-03\r\n"),
+            "{v3}"
+        );
     }
 }

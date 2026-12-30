@@ -18,7 +18,7 @@ use axum::{
     extract::{OriginalUri, Path, State},
     response::IntoResponse,
 };
-use http::{StatusCode, Uri};
+use http::{HeaderMap, StatusCode, Uri};
 use rustical_dav::{
     resource::{PrincipalUri, Resource},
     rfc_3986_percent_encode,
@@ -114,6 +114,7 @@ pub async fn route_report_addressbook<AS: AddressbookStore, DP: DavPushStore>(
     OriginalUri(uri): OriginalUri,
     Extension(puri): Extension<CardDavPrincipalUri>,
     State(service): State<AddressbookResourceService<AS, DP>>,
+    headers: HeaderMap,
     body: String,
 ) -> Result<impl IntoResponse, Error> {
     access::check_home(&user, &principal)?;
@@ -176,7 +177,7 @@ pub async fn route_report_addressbook<AS: AddressbookStore, DP: DavPushStore>(
 mod tests {
     use super::*;
     use crate::{
-        address_object::AddressObjectPropName,
+        address_object::{AddressData, AddressObjectPropName},
         addressbook::methods::report::addressbook_query::{
             Allof, FilterElement, LimitElement, NresultsElement, PropFilterElement,
         },
@@ -233,7 +234,7 @@ mod tests {
                     vec![
                         AddressObjectPropWrapperName::AddressObject(AddressObjectPropName::Getetag),
                         AddressObjectPropWrapperName::AddressObject(
-                            AddressObjectPropName::AddressData
+                            AddressObjectPropName::AddressData(AddressData::default())
                         ),
                     ],
                     vec![]

@@ -7,13 +7,11 @@ use axum::{
 };
 pub use config::OidcConfig;
 use openidconnect::{CsrfToken, Nonce, PkceCodeVerifier};
-pub use redirect::local_redirect;
 use serde::{Deserialize, Serialize};
 pub use user_store::UserStore;
 
 mod config;
 mod error;
-mod redirect;
 mod routes;
 mod user_store;
 
