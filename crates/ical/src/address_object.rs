@@ -55,29 +55,23 @@ impl AddressObject {
 
     #[must_use]
     pub fn serialise(&self, content_type: &str, version: &str) -> String {
-        // TODO: Make nice
-        // Try to convert to the wanted version.
-        // For now just fallback to existing data when things go wrong
-        match (content_type, version) {
-            ("text/vcard", "4.0") => self
-                .inner
-                .clone()
-                .to_version(&VcardVersion::Version4_0)
-                .map_or_else(
-                    |_| self.get_vcf().to_owned(),
-                    |vcard| vcard.generate_string(),
-                ),
-            ("text/vcard", "3.0") => self
-                .inner
-                .clone()
-                .to_version(&VcardVersion::Version3_0)
-                .map_or_else(
-                    |_| self.get_vcf().to_owned(),
-                    |vcard| vcard.generate_string(),
-                ),
+        let version = match (content_type, version) {
+            ("text/vcard", "3.0") => VcardVersion::Version3_0,
+            ("text/vcard", "4.0") => VcardVersion::Version4_0,
             // While we sort this out use the existing data as fallback
-            _ => self.get_vcf().to_owned(),
+            _ => return self.get_vcf().to_owned(),
+        };
+        // Already the wanted version: exactly what is stored, as a GET returns it. Generating it
+        // anew is not lossless: a birthday without a year (Apple writes the year 1604 and
+        // X-APPLE-OMIT-YEAR) would become `--0203`, which vCard 3.0 does not know.
+        if self.inner.version.0 == version {
+            return self.get_vcf().to_owned();
         }
+        // For now just fallback to existing data when things go wrong
+        self.inner.clone().to_version(&version).map_or_else(
+            |_| self.get_vcf().to_owned(),
+            |vcard| vcard.generate_string(),
+        )
     }
 
     #[must_use]
@@ -251,5 +245,35 @@ END:VCARD"
 
         let _anniversary = vcard.get_anniversary_object().unwrap().unwrap();
         let _bday = vcard.get_birthday_object().unwrap().unwrap();
+    }
+
+    /// A birthday without a year as Apple writes it in vCard 3.0
+    const APPLE: &str = "BEGIN:VCARD\r\nVERSION:3.0\r\nUID:a\r\nFN:Jane Doe\r\nN:Doe;Jane;;;\r\nBDAY;X-APPLE-OMIT-YEAR=1604:1604-02-03\r\nEND:VCARD\r\n";
+
+    #[test]
+    fn test_serialise_stored_version_unchanged() {
+        let vcard = AddressObject::from_vcf(APPLE.to_owned()).unwrap();
+        assert_eq!(vcard.serialise("text/vcard", "3.0"), APPLE);
+        // Not a normal form either: order, line ends and folding stay
+        let v4 = "BEGIN:VCARD\nVERSION:4.0\nBDAY:--0203\nFN:Jane Doe\nUID:a\nEND:VCARD\n";
+        let vcard = AddressObject::from_vcf(v4.to_owned()).unwrap();
+        assert_eq!(vcard.serialise("text/vcard", "4.0"), v4);
+    }
+
+    #[test]
+    fn test_serialise_other_version_converted() {
+        let v4 = AddressObject::from_vcf(APPLE.to_owned())
+            .unwrap()
+            .serialise("text/vcard", "4.0");
+        assert!(v4.contains("VERSION:4.0\r\n"), "{v4}");
+        assert!(v4.contains("BDAY:--0203\r\n"), "{v4}");
+        let v3 = AddressObject::from_vcf(v4)
+            .unwrap()
+            .serialise("text/vcard", "3.0");
+        assert!(v3.contains("VERSION:3.0\r\n"), "{v3}");
+        assert!(
+            v3.contains("BDAY;X-APPLE-OMIT-YEAR=1604:1604-02-03\r\n"),
+            "{v3}"
+        );
     }
 }
