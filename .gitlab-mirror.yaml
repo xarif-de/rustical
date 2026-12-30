@@ -1,0 +1,4 @@
+# gitlab.com mirror declarations (kubernetes/forgejo resources/mirror-lib.sh); every feature not named is off.
+features:
+  # The public release images (dagger-ci.yaml publish.public). Off = nobody can pull them.
+  container_registry: enabled
